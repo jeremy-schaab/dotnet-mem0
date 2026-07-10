@@ -25,6 +25,12 @@ public sealed class MemoryConfig
     /// <summary>Path to the SQLite history database. Use ":memory:" for an in-memory store.</summary>
     public string HistoryDbPath { get; set; } = "mem0_history.db";
 
+    /// <summary>
+    /// When set, history is stored in SQL Server 2025/2026 instead of SQLite,
+    /// keeping the whole persistence layer in one database.
+    /// </summary>
+    public string? HistoryConnectionString { get; set; }
+
     /// <summary>Optional override for the fact extraction prompt.</summary>
     public string? CustomFactExtractionPrompt { get; set; }
 

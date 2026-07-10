@@ -21,13 +21,43 @@ builder.Services.AddSingleton<IMemory>(_ =>
         HistoryDbPath = Environment.GetEnvironmentVariable("MEM0_HISTORY_DB") ?? ":memory:"
     };
 
-    var openAiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
-    if (!string.IsNullOrWhiteSpace(openAiKey))
+    var dimensions = int.TryParse(Environment.GetEnvironmentVariable("MEM0_EMBED_DIMENSIONS"), out var d) ? d : 1536;
+
+    // The embedder and the vector store must agree on dimensionality (the SQL
+    // VECTOR(n) column is created from this), regardless of provider.
+    config.Embedder.Dimensions = dimensions;
+    config.VectorStore.Dimensions = dimensions;
+
+    // Azure AI Foundry (Azure OpenAI) for the LLM + embedder when an endpoint is configured.
+    var foundryEndpoint = Environment.GetEnvironmentVariable("AZURE_OPENAI_ENDPOINT")
+        ?? Environment.GetEnvironmentVariable("AZURE_AI_FOUNDRY_ENDPOINT");
+    if (!string.IsNullOrWhiteSpace(foundryEndpoint))
     {
-        config.Llm.Provider = "openai";
-        config.Llm.Model = Environment.GetEnvironmentVariable("MEM0_LLM_MODEL") ?? "gpt-5-mini";
-        config.Embedder.Provider = "openai";
-        config.Embedder.Model = Environment.GetEnvironmentVariable("MEM0_EMBED_MODEL") ?? "text-embedding-3-small";
+        var useEntra = string.Equals(Environment.GetEnvironmentVariable("AZURE_USE_ENTRA_ID"), "true", StringComparison.OrdinalIgnoreCase);
+
+        config.Llm.Provider = "azure_ai_foundry";
+        config.Llm.BaseUrl = foundryEndpoint;
+        config.Llm.Model = Environment.GetEnvironmentVariable("AZURE_OPENAI_CHAT_DEPLOYMENT") ?? "gpt-4o-mini";
+        config.Llm.UseEntraId = useEntra;
+
+        config.Embedder.Provider = "azure_ai_foundry";
+        config.Embedder.BaseUrl = foundryEndpoint;
+        config.Embedder.Model = Environment.GetEnvironmentVariable("AZURE_OPENAI_EMBED_DEPLOYMENT") ?? "text-embedding-3-small";
+        config.Embedder.UseEntraId = useEntra;
+    }
+
+    // SQL Server 2025/2026 native VECTOR store when a connection string is configured.
+    var sqlConn = Environment.GetEnvironmentVariable("MEM0_SQL_CONNECTION");
+    if (!string.IsNullOrWhiteSpace(sqlConn))
+    {
+        config.VectorStore.Provider = "sqlserver";
+        config.VectorStore.ConnectionString = sqlConn;
+        config.VectorStore.CollectionName = Environment.GetEnvironmentVariable("MEM0_SQL_TABLE") ?? "mem0";
+        config.VectorStore.UseVectorIndex =
+            string.Equals(Environment.GetEnvironmentVariable("MEM0_SQL_VECTOR_INDEX"), "true", StringComparison.OrdinalIgnoreCase);
+
+        // Keep the audit log in the same database.
+        config.HistoryConnectionString = sqlConn;
     }
 
     if (string.Equals(Environment.GetEnvironmentVariable("MEM0_GRAPH"), "true", StringComparison.OrdinalIgnoreCase))

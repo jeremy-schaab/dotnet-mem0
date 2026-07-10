@@ -10,6 +10,12 @@ by user/agent/run, and retrieves them via semantic search. The port mirrors
 mem0's pluggable architecture and implements both memory algorithms (v3 ADD-only
 default, and v1.1 reconcile).
 
+**Target runtime stack:** vectors + history in **SQL Server 2025/2026** (native
+`VECTOR` type + `VECTOR_DISTANCE`), and LLM + embeddings via **Azure AI Foundry**
+(`Azure.AI.OpenAI`). The offline stack (mock LLM + hash embedder + in-memory
+stores) exists so the suite runs without network or a DB — it is not the
+production path.
+
 ## Commands
 
 ```bash
@@ -29,16 +35,34 @@ network calls.
 pluggable interfaces; understanding it means reading these together:
 
 - `Llm/ILanguageModel` — fact extraction + v1.1 reconciliation.
-- `Embeddings/IEmbedder` — text→vector. `HashEmbedder` is a deterministic,
-  dependency-free stand-in used everywhere offline.
+  `AzureAIFoundryLanguageModel` (prod), `MockLanguageModel` (offline).
+- `Embeddings/IEmbedder` — text→vector. `AzureAIFoundryEmbedder` (prod),
+  `HashEmbedder` (deterministic offline stand-in).
 - `VectorStores/IVectorStore` — cosine search + metadata filters.
-- `History/IHistoryStore` — append-only audit log (`SqliteHistoryStore` supports
-  `:memory:` or a file path).
+  `SqlServerVectorStore` uses the native `VECTOR(n)` column and
+  `VECTOR_DISTANCE('cosine', …)`; vectors cross the wire as JSON arrays
+  (`VectorJson`) cast to/from `VECTOR`. `InMemoryVectorStore` is the offline path.
+- `History/IHistoryStore` — append-only audit log. `SqlServerHistoryStore`,
+  `SqliteHistoryStore` (`:memory:` or a file), `InMemoryHistoryStore`.
 - `Graph/IGraphStore` — optional entity-relationship memory.
 
-`MemoryFactory.Create(config)` wires providers from a `MemoryConfig` by provider
-name; unknown names fall back to the offline defaults. `Memory.CreateInMemory()`
-builds the whole offline stack in one call.
+`MemoryFactory.Create(config)` wires providers by name (`azure_ai_foundry`,
+`sqlserver`, …); unknown names fall back to the offline defaults.
+`Memory.CreateInMemory()` builds the whole offline stack in one call.
+
+### SQL Server vector store notes
+
+- Table + optional DiskANN index are created lazily on first use
+  (`EnsureInitializedAsync`). The `VECTOR(n)` width comes from
+  `VectorStoreConfig.Dimensions` and **must equal the embedder's dimensions** —
+  a mismatch is a SQL error (error 42204).
+- `VECTOR_DISTANCE` returns cosine *distance*; the store reports
+  `1 - distance` as `Score` so higher means closer, consistent with the rest of
+  the code.
+- Only scope columns (`user_id`/`agent_id`/`run_id`/`actor_id`/`role`) are
+  filterable; everything else lives in a JSON `metadata` column.
+- Integration tests (`SqlServerIntegrationTests`) run only when
+  `MEM0_SQL_TEST_CONNECTION` is set; otherwise they no-op.
 
 ### Key behaviours to preserve when editing
 
